@@ -1,0 +1,92 @@
+name: pay-by-link
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_path:
+        description: 'Path to the JSON file to upload (e.g. src/locales/en.json)'
+        required: true
+        default: 'en.json'
+      file_uri:
+        description: 'File URI in Smartling (the identifier for the file in your project)'
+        required: true
+        default: 'en.json'
+
+jobs:
+  upload:
+    name: Upload JSON to Smartling
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Upload file to Smartling
+        env:
+          SMARTLING_PROJECT_ID: ${{ secrets.SMARTLING_PROJECT_ID }}
+          SMARTLING_USER_ID: ${{ secrets.SMARTLING_USER_ID }}
+          SMARTLING_USER_SECRET: ${{ secrets.SMARTLING_USER_SECRET }}
+          FILE_PATH: ${{ github.event.inputs.file_path }}
+          FILE_URI: ${{ github.event.inputs.file_uri }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import { readFile } from 'node:fs/promises';
+          import path from 'node:path';
+
+          const {
+            SMARTLING_PROJECT_ID, SMARTLING_USER_ID, SMARTLING_USER_SECRET,
+            FILE_PATH, FILE_URI, GITHUB_WORKSPACE,
+          } = process.env;
+
+          // Authenticate
+          const authRes = await fetch('https://api.smartling.com/auth-api/v2/authenticate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userIdentifier: SMARTLING_USER_ID,
+              userSecret: SMARTLING_USER_SECRET,
+            }),
+          });
+          const authJson = await authRes.json();
+          const accessToken = authJson?.response?.data?.accessToken;
+          if (!accessToken) {
+            console.error('ERROR: Failed to retrieve access token.');
+            console.error(JSON.stringify(authJson, null, 2));
+            process.exit(1);
+          }
+          console.log('Successfully authenticated with Smartling.');
+
+          // Upload the JSON file
+          const fullPath = path.join(GITHUB_WORKSPACE, FILE_PATH);
+          const content = await readFile(fullPath);
+
+          const form = new FormData();
+          form.append('file', new Blob([content], { type: 'application/json' }), path.basename(fullPath));
+          form.append('fileUri', FILE_URI);
+          form.append('fileType', 'json');
+          form.append('smartling.placeholder_format_custom', String.raw`(\{\{.+?\}\}|\{.+?\}|\d+)`);
+          form.append('smartling.translate_paths', JSON.stringify([{ key: '{*}', path: '*' }]));
+          form.append('smartling.variants_enabled', 'true');
+          form.append('smartling.entity_escaping', 'false');
+
+          const upRes = await fetch(
+            `https://api.smartling.com/files-api/v2/projects/${SMARTLING_PROJECT_ID}/file`,
+            {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${accessToken}` }, // no Content-Type; fetch sets the boundary
+              body: form,
+            },
+          );
+          const upJson = await upRes.json();
+          console.log(JSON.stringify(upJson, null, 2));
+
+          if (upJson?.response?.code !== 'SUCCESS') {
+            console.error('ERROR: File upload failed.');
+            process.exit(1);
+          }
+          console.log(`File '${FILE_PATH}' successfully uploaded to Smartling as '${FILE_URI}'.`);
+          EOF
