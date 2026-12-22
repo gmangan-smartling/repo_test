@@ -69,9 +69,9 @@ jobs:
           form.append('fileUri', FILE_URI);
           form.append('fileType', 'json');
           form.append('smartling.placeholder_format_custom', '(\\{\\{.+?\\}\\}|\\{.+?\\}|\\d+)');
-          form.append('smartling.translate_paths', '[{"path":"*","key":"{*}"}]');
           form.append('smartling.variants_enabled', 'true');
           form.append('smartling.entity_escaping', 'false');
+          form.append('smartling.translate_paths', '[{"path":"*","key":"{*}"}]');
 
           const upRes = await fetch(
             `https://api.smartling.com/files-api/v2/projects/${SMARTLING_PROJECT_ID}/file`,
